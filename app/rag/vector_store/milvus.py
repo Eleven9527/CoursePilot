@@ -1,5 +1,7 @@
 """Milvus REST client for embeddings produced by the ingestion pipeline."""
 
+from app.core.tracing import traced
+
 import json
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
@@ -7,6 +9,7 @@ from urllib.request import ProxyHandler, Request, build_opener, urlopen
 from app.core.config import settings
 
 
+@traced("milvus.request")
 def _request(action: str, payload: dict) -> dict | list:
     if not settings.milvus_uri:
         raise RuntimeError("请先设置 MILVUS_URI")

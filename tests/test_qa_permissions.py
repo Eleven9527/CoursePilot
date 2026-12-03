@@ -132,7 +132,7 @@ def test_ask_logs_outcomes_without_content(environment, monkeypatch, caplog):
     for event in events:
         assert set(event) == {
             "event", "status_code", "duration_ms", "search_ms", "answer_ms", "outcome", "intent",
-            "retrieved_count", "citation_count",
+            "retrieved_count", "citation_count", "trace_id",
         }
         assert event["event"] == "qa.ask"
         assert 0 <= event["search_ms"] <= event["duration_ms"]

@@ -1,3 +1,5 @@
+from app.core.tracing import traced
+from app.core.tracing import current_trace_id
 import json
 import logging
 import re
@@ -57,6 +59,7 @@ def subjects(request: Request) -> dict[str, str]:
     return {key: label for key, label in SUBJECTS.items() if key in allowed}
 
 
+@traced("qa.route_and_search")
 def search_question(body: Question, request: Request) -> tuple[list[dict], str]:
     role = current_role(request)
     require_subject(role, body.subject)
@@ -120,6 +123,7 @@ def ask(body: Question, request: Request) -> dict:
         finished = perf_counter()
         logger.info("%s", json.dumps({
             "event": "qa.ask",
+            "trace_id": current_trace_id(),
             "status_code": status_code,
             "outcome": outcome,
             "duration_ms": round((finished - started) * 1000, 1),
@@ -131,6 +135,7 @@ def ask(body: Question, request: Request) -> dict:
         }))
 
 
+@traced("qa.answer")
 def answer_question(body: Question, sources: list[dict], intent: str) -> tuple[dict, str]:
     insufficient = {"answer": "所选年级和单元的资料中找不到足够依据。", "sources": [], "intent": intent}
     if not sources:

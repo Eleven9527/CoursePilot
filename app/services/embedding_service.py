@@ -1,3 +1,4 @@
+from app.core.tracing import traced
 import hashlib
 import json
 from math import isfinite
@@ -8,6 +9,7 @@ from app.core.config import settings
 from app.rag.vector_store import milvus
 
 
+@traced("embedding.encode")
 def embed_texts(texts: list[str]) -> list[list[float]]:
     headers = {"Content-Type": "application/json"}
     if settings.embedding_api_key:

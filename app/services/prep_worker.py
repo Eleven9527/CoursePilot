@@ -1,6 +1,9 @@
 """Database-backed handout generation worker."""
 
 import logging
+import json
+from opentelemetry.propagate import extract
+from app.core.tracing import tracer
 from datetime import datetime, timezone
 from threading import Event
 
@@ -60,8 +63,13 @@ def process_job() -> bool:
             if original is None:
                 raise HTTPException(404, "原稿不存在")
             original_draft = original["teacher"]
-        build_handout(scope, save, progress, human_feedback=job["human_feedback"],
-                      original_draft=original_draft)
+        with tracer.start_as_current_span(
+            "prep.worker", context=extract(json.loads(job["trace_context"])),
+            attributes={"job.id": job_id, "job.attempt": job["attempts"] + 1},
+            record_exception=False,
+        ):
+            build_handout(scope, save, progress, human_feedback=job["human_feedback"],
+                          original_draft=original_draft)
     except JobCancelled:
         return True
     except Exception as exc:

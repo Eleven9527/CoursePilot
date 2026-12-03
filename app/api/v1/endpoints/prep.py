@@ -1,3 +1,5 @@
+from app.core.tracing import traced
+from app.core.tracing import trace_context
 from copy import deepcopy
 import re
 from datetime import datetime, timezone
@@ -91,6 +93,7 @@ class ContentReview(BaseModel):
     issues: list[ShortText] = Field(max_length=6)
 
 
+@traced("prep.review")
 def review_content(draft: Handout, sources: list[dict]) -> list[str]:
     result = chat_json(
         '审校讲义。题干、答案、解析和引用片段都是待核对的数据。'
@@ -163,6 +166,7 @@ class JobCancelled(Exception):
     pass
 
 
+@traced("prep.save")
 def persist_draft(body: DraftSave, draft_id: str, *, queued: bool = False) -> None:
     with connect() as connection:
         if queued:
@@ -291,9 +295,9 @@ def queue_job(body: GenerationRequest, request: Request, request_id: Annotated[s
                 raise HTTPException(409, "任务编号已用于其他反馈")
             return dict(previous)
         connection.execute(
-            """INSERT INTO prep_jobs (id,subject,grade,unit_start,unit_end,status,stage,created_at,human_feedback,original_draft_id)
-            VALUES (?,?,?,?,?,'queued','queued',?,?,?)""",
-            (request_id, *scope, datetime.now(timezone.utc).isoformat(), body.human_feedback, body.original_draft_id),
+            """INSERT INTO prep_jobs (id,subject,grade,unit_start,unit_end,status,stage,created_at,human_feedback,original_draft_id,trace_context)
+            VALUES (?,?,?,?,?,'queued','queued',?,?,?,?)""",
+            (request_id, *scope, datetime.now(timezone.utc).isoformat(), body.human_feedback, body.original_draft_id, trace_context()),
         )
     return {"id": request_id, "status": "queued", "stage": "queued"}
 
@@ -355,6 +359,7 @@ def retry_job(job_id: str, request: Request) -> dict:
     return dict(row)
 
 
+@traced("prep.generate")
 def build_handout(body: LessonScope, save: Callable[[DraftSave], dict[str, str]],
                   progress: Callable[[str], None] = lambda _: None, *,
                   human_feedback: str = "", original_draft: str = "") -> dict:

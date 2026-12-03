@@ -11,6 +11,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.api.v1.router import api_router
 from app.core.config import settings
+from app.core.tracing import TraceMiddleware, provider
 from app.core.auth import authenticate, current_role
 from app.core.enums import ParseStepKey
 from app.rag.vector_store.milvus import list_collections
@@ -57,9 +58,11 @@ async def lifespan(_: FastAPI):
         stop_event.set()
         for worker in workers:
             worker.join(timeout=5)
+        provider.force_flush(timeout_millis=3000)
 
 
 app = FastAPI(title=settings.app_name, version=settings.version, lifespan=lifespan)
+app.add_middleware(TraceMiddleware)
 app.add_middleware(SessionMiddleware, secret_key=token_hex(32), max_age=8 * 3600)
 app.include_router(api_router, prefix=settings.api_prefix)
 

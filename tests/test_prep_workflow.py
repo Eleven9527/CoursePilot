@@ -301,3 +301,25 @@ def test_teacher_tools_bind_scope_and_enforce_permissions(client_factory):
         with pytest.raises(HTTPException) as denied:
             tool.invoke(args)
         assert denied.value.status_code == 403
+
+
+def test_background_job_keeps_submission_trace(client_factory):
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from app.core.tracing import provider
+
+    exporter = InMemorySpanExporter()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    teacher = client_factory("teacher")
+    parent = "00-abcdef0123456789abcdef0123456789-1234567890123456-01"
+    response = teacher.post(
+        API + "/jobs?request_id=" + "e" * 32, json=SCOPE,
+        headers={"traceparent": parent},
+    )
+    assert response.status_code == 202
+    assert prep_worker.process_job()
+    worker = next(span for span in exporter.get_finished_spans() if span.name == "prep.worker")
+    assert format(worker.context.trace_id, "032x") == response.headers["x-trace-id"]
+    assert worker.attributes["job.id"] == "e" * 32
+    assert any(span.name == "prep.save" and span.context.trace_id == worker.context.trace_id
+               for span in exporter.get_finished_spans())

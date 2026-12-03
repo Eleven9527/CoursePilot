@@ -164,6 +164,32 @@ Milvus 客户端支持创建集合、写入已有向量和相似度搜索。集�
 
 每次上传或重试都会保留解析任务和步骤状态；流程依次执行 MinerU 结构解析和文本切分。文档列表分别显示原文件、MinerU 解析和文本切分的状态。源文件、MinerU 日志、Markdown 解析结果保存在 `data/`。切分会尽量沿 Markdown 标题和段落边界进行，并按 `CHUNK_SIZE` 控制长度、按 `CHUNK_OVERLAP` 保留相邻块的上下文。在管理页点击“校验”后，可分别打开“MinerU 解析校验”（原始文档对照解析文本）和“文本切分校验”（解析文本对照切分块），检查各阶段的结果以及年级、单元等元数据。DOCX 源文件会转换成网页预览，支持查看文字、标题和表格；需要核对 Word 原始版式时，可点击“下载原始文件”。替换文件会开启新的解析任务；历史任务步骤记录保留在当前配置的数据库中。
 
+## 链路追踪
+
+安装更新后的 `requirements.txt` 并重启项目后，OpenTelemetry 会将链路片段按 UTC 日期写入 `data/traces/YYYY-MM-DD.jsonl`。文件属于本地运行数据，受现有 Git 忽略规则保护。每个响应的 `X-Trace-ID` 可在浏览器开发者工具的网络面板中查看；问答结构化日志也包含 `trace_id`。
+
+埋点覆盖 HTTP、问答路由与回答、混合检索及线程中的关键词和向量请求、Embedding、对话模型、讲义生成、审校和保存。生成任务把提交请求的 W3C 上下文写入数据库，Worker 执行和重试沿用原链路，并以任务 ID 和尝试次数区分。历史任务没有上下文时会建立新链路。
+
+模型片段包含模型名及服务返回的 Token 用量，检索片段包含任务 ID 和 Top K。默认只保存操作元数据，排查正文质量时需结合评测报告核对。每日文件需要按本地保留策略定期清理。
+
+如需在 Jaeger 或其他兼容平台查看瀑布图，在 `.env` 中配置下面的 OTLP HTTP traces 接收地址，重启项目：
+
+```dotenv
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces
+```
+
+接收端需提前启动，本地文件追踪默认可独立运行。Windows 和 macOS 使用相同环境变量。OTLP 导出在后台批量执行。
+
+运行链路关联测试可使用 `python -m pytest -q tests/test_tracing.py`。
+
+Windows PowerShell 可以用下面的命令筛选同一次请求的所有片段，将示例标识替换为响应中的 `X-Trace-ID`：
+
+```powershell
+Get-ChildItem data/traces/*.jsonl | Select-String -SimpleMatch '替换为实际的trace_id'
+```
+
+macOS 使用 `rg '替换为实际的trace_id' data/traces`。每条记录包含父片段标识、开始时间、耗时、状态和业务属性，可按父子标识还原调用树。
+
 ## 测试与评测速查
 
 在项目根目录运行。离线测试先安装 `requirements-dev.txt`。

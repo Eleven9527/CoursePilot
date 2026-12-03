@@ -1,3 +1,6 @@
+from app.core.tracing import traced
+from opentelemetry import trace
+from contextvars import copy_context
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -57,6 +60,7 @@ def _tokens(text: str) -> Counter:
     return tokens
 
 
+@traced("retrieval.keyword")
 def _keyword_rank(chunks: dict[str, dict], queries: list[str], limit: int) -> list[str]:
     terms = set().union(*(_tokens(query) for query in queries))
     matches = {key: terms.intersection(_tokens(chunk["text"])) for key, chunk in chunks.items()}
@@ -68,6 +72,7 @@ def _keyword_rank(chunks: dict[str, dict], queries: list[str], limit: int) -> li
     return sorted(scores, key=lambda key: (-scores[key], key))[:limit]
 
 
+@traced("retrieval.hybrid")
 def retrieve(question: str, grade: str, start: int, end: int, top_k: int, rewrite: str = "",
              *, subject: str, include_drafts: bool) -> list[dict]:
     documents = {}
@@ -82,6 +87,9 @@ def retrieve(question: str, grade: str, start: int, end: int, top_k: int, rewrit
 
     chunks = {}
     task_ids = list(documents)
+    span = trace.get_current_span()
+    span.set_attribute("retrieval.task_ids", task_ids)
+    span.set_attribute("retrieval.top_k", top_k)
     with connect() as connection:
         for offset in range(0, len(task_ids), 500):
             batch = task_ids[offset:offset + 500]
@@ -110,8 +118,8 @@ def retrieve(question: str, grade: str, start: int, end: int, top_k: int, rewrit
         ]
 
     with ThreadPoolExecutor(max_workers=2) as executor:
-        semantic = executor.submit(semantic_rank)
-        keywords = executor.submit(_keyword_rank, chunks, queries, limit)
+        semantic = executor.submit(copy_context().run, semantic_rank)
+        keywords = executor.submit(copy_context().run, _keyword_rank, chunks, queries, limit)
         keyword_results = keywords.result()
         try:
             rankings = [*semantic.result(), keyword_results]
@@ -121,6 +129,7 @@ def retrieve(question: str, grade: str, start: int, end: int, top_k: int, rewrit
             logging.getLogger(__name__).warning("语义检索暂不可用，使用关键词结果：%s", exc)
             rankings = [keyword_results]
     scores: dict[str, float] = {}
+    span.set_attribute("retrieval.ranking_count", len(rankings))
     for ranking in rankings:
         for rank, chunk_id in enumerate(dict.fromkeys(ranking), 1):
             scores[chunk_id] = scores.get(chunk_id, 0.0) + 1 / (60 + rank)
