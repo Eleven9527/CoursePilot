@@ -1,4 +1,4 @@
-from app.core.tracing import traced
+from app.core.tracing import traced, capture_details
 from opentelemetry import trace
 from contextvars import copy_context
 from collections import Counter
@@ -75,6 +75,8 @@ def _keyword_rank(chunks: dict[str, dict], queries: list[str], limit: int) -> li
 @traced("retrieval.hybrid")
 def retrieve(question: str, grade: str, start: int, end: int, top_k: int, rewrite: str = "",
              *, subject: str, include_drafts: bool) -> list[dict]:
+    capture_details(question=question, rewritten_query=rewrite,
+                    scope={"subject": subject, "grade": grade, "start": start, "end": end})
     documents = {}
     for doc in _indexed_documents(subject, include_drafts, grade):
         bounds = unit_range(doc["unit"])
@@ -142,8 +144,11 @@ def retrieve(question: str, grade: str, start: int, end: int, top_k: int, rewrit
             chunk_id for chunk_id, chunk in chunks.items()
             if heading.search(unicodedata.normalize("NFKC", chunk["text"]))
         }
-    return [
+    result = [
         {**chunks[chunk_id], "score": scores.get(chunk_id, 0.0)}
         for chunk_id in sorted(scores.keys() | numbered,
                                key=lambda key: (key not in numbered, -scores.get(key, 0), key))[:top_k]
     ]
+    capture_details(rankings=rankings, selected=result,
+                    candidates=[{**chunks[key], "rrf_score": value} for key, value in scores.items()])
+    return result

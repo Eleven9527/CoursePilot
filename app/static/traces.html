@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>链路追踪 · CoursePilot</title>
+<link rel="stylesheet" href="/assets/sidebar.css?v=2">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6f3;color:#172b2b;font:15px/1.7 "Microsoft YaHei",sans-serif}
+.layout{display:grid;grid-template-columns:248px minmax(0,1fr);min-height:100vh}main{width:100%;max-width:1200px;margin:0 auto;align-self:start;min-width:0;padding:28px}header,main form{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+h1{margin-right:auto}a{color:#17634b}button,input{font:inherit;padding:8px 12px;border:1px solid #b8cdc1;border-radius:8px}
+button{cursor:pointer;background:white;color:#17634b}button:disabled{opacity:.5}
+.trace-layout{display:grid;grid-template-columns:300px minmax(0,1fr);gap:20px;margin-top:20px}
+section,.trace-layout>aside{background:white;border:1px solid #d7e4db;padding:20px;border-radius:12px}
+.trace-layout>aside button{display:block;width:100%;text-align:left;margin-bottom:10px;overflow-wrap:anywhere}
+details{border-left:2px solid #cbded1;padding:10px 14px;margin:8px 0}summary{cursor:pointer}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f8f6;padding:14px;font:13px/1.7 monospace}
+.error{color:#a63232}@media(max-width:750px){.layout{grid-template-columns:1fr}.trace-layout{grid-template-columns:1fr}}
+</style>
+<div class="layout"><aside class="sidebar">
+    <div class="brand">My Agent<small>课程资料助教</small></div>
+    <nav aria-label="工作台">
+      <div class="nav-label">工作台</div>
+      <a class="nav-link" href="/admin"><span aria-hidden="true">▤</span>文档管理</a>
+      <a class="nav-link" href="/qa"><span class="nav-chat" aria-hidden="true"></span>课程问答</a>
+      <a class="nav-link" href="/prep"><span aria-hidden="true">▧</span>讲义生成</a>
+      <a class="nav-link" href="/study"><span aria-hidden="true">▦</span>复习规划</a>
+      <a class="nav-link" href="/traces" aria-current="page"><span aria-hidden="true">⌁</span>链路追踪</a>
+    </nav>
+    <form class="sidebar-logout" action="/logout" method="post">
+      <button class="nav-link" type="submit">退出登录</button>
+    </form>
+  </aside>
+<main id="app" data-api="__API_PREFIX__">
+<header><h1>链路追踪</h1></header>
+<form @submit.prevent="load"><label>日期（UTC） <input type="date" v-model="date" required></label>
+<button :disabled="busy">刷新链路</button></form>
+<label><input type="checkbox" v-model="showTechnical"> 显示页面加载等技术请求</label>
+<p role="status">{{ status }}</p>
+<div class="trace-layout"><aside>
+<button v-for="item in visibleTraces" :key="item.trace_id" @click="open(item.trace_id)" :style="selected===item.trace_id ? {background:'#e5f0e9'} : {}">
+<strong>{{ title(item) }}</strong><br>{{ time(item) }} · {{ item.duration_ms.toFixed(1) }} ms
+</button><p v-if="!visibleTraces.length">当天暂无业务操作</p></aside>
+<section><h2>{{ selected ? title(traces.find(item=>item.trace_id===selected) || {}) : '选择左侧的一次业务操作' }}</h2>
+<p v-if="selected">下方是这次操作的调用树。缩进步骤由上一级调用，同级步骤可能并行；父步骤耗时已包含子步骤。</p>
+<p v-if="selected"><small>追踪标识 {{ selected }}</small></p>
+<p v-if="userQuestion"><strong>用户问题</strong> {{ userQuestion }}</p>
+<details v-for="span in orderedSpans" :key="span.span_id" :style="{marginLeft:depth(span)*16+'px'}">
+<summary :class="{error:span.status==='ERROR'}">{{ title(span) }} · {{ span.duration_ms.toFixed(1) }} ms · {{ span.status==='ERROR' ? '异常' : '未标记异常' }}</summary>
+<p>{{ purpose(span) }}</p>
+<p><small>{{ span.name }} · 相对开始 {{ ((span.start_ns-spans[0].start_ns)/1000000).toFixed(1) }} ms</small></p>
+<p>片段 {{ span.span_id }} · 父片段 {{ span.parent_span_id || '无' }}</p>
+<h3>属性</h3><pre>{{ JSON.stringify(span.attributes,null,2) }}</pre>
+<template v-for="(value,key) in span.details" :key="key"><h3>{{ labels[key] || key }}</h3>
+<pre>{{ typeof value==='string' ? value : JSON.stringify(value,null,2) }}</pre></template>
+<p v-if="!Object.keys(span.details).length">该步骤没有正文记录，历史链路不会自动补录。</p>
+</details></section></div>
+</main></div>
+<script src="/assets/vue.global.prod.js"></script>
+<script>
+const root=document.querySelector('#app');
+Vue.createApp({
+ data:()=>({date:new Date().toISOString().slice(0,10),traces:[],spans:[],selected:'',status:'',busy:false,showTechnical:false,
+ labels:{input:'输入',instructions:'系统指令',output:'输出与校验结果',output_raw:'模型原始输出',
+ question:'原问题',rewritten_query:'改写查询',scope:'检索范围',rankings:'各路排名（片段 ID）',
+ selected:'最终选用片段',candidates:'候选片段及融合分数'}}),
+ mounted(){this.load()},
+ computed:{
+ visibleTraces(){return this.traces.filter(item=>this.showTechnical || /POST .*\/(ask|search|plan|generate|jobs)(\b|\/)/.test(item.name) || item.name==='prep.worker')},
+ userQuestion(){return this.spans.find(span=>span.name==='qa.route_and_search')?.details?.input?.question || ''},
+ orderedSpans(){
+ const ids=new Set(this.spans.map(span=>span.span_id)), result=[], seen=new Set();
+ const visit=span=>{if(seen.has(span.span_id))return;seen.add(span.span_id);result.push(span);
+ for(const child of this.spans.filter(item=>item.parent_span_id===span.span_id))visit(child)};
+ for(const span of this.spans.filter(item=>!ids.has(item.parent_span_id)))visit(span);
+ for(const span of this.spans)visit(span);
+ return result;
+ }
+ },
+ methods:{
+ time(span){return new Date(span.start_ns/1000000).toLocaleTimeString('zh-CN')},
+ title(span){
+ const names={'qa.route_and_search':'理解问题并检索资料','retrieval.hybrid':'多路召回与融合排序',
+ 'retrieval.keyword':'关键词召回','embedding.encode':'将查询转换成向量','milvus.request':'访问向量库',
+ 'qa.answer':'根据资料生成并校验回答','prep.worker':'后台讲义任务','prep.generate':'生成讲义',
+ 'prep.review':'审校讲义内容','prep.save':'保存讲义草稿'};
+ if(span.name==='llm.chat'){
+ const parent=this.spans.find(item=>item.span_id===span.parent_span_id);
+ return parent?.name==='qa.route_and_search' ? '模型识别意图并改写问题' : '调用模型处理内容';
+ }
+ if(/POST .*\/qa\/ask/.test(span.name))return '课程问答';
+ if(/POST .*\/study\/plan/.test(span.name))return '生成复习计划';
+ if(/POST .*\/prep\/jobs/.test(span.name))return '提交讲义任务';
+ return names[span.name] || span.name || '业务操作';
+ },
+ purpose(span){
+ const descriptions={'qa.route_and_search':'接收原问题，识别意图和改写查询，再调用检索。',
+ 'retrieval.hybrid':'汇总语义和关键词候选，通过 RRF 与题号规则选出最终片段。',
+ 'retrieval.keyword':'根据关键词匹配候选资料，与语义检索并行。',
+ 'embedding.encode':'生成查询向量，供后续 Milvus 相似度检索使用。',
+ 'milvus.request':'检索或管理向量库数据。同一问题可能因原查询与改写查询产生多次访问。',
+ 'qa.answer':'使用选中的资料生成回答，并检查引用或返回澄清问题。'};
+ return descriptions[span.name] || '展开下方输入和输出，可查看该步骤接收及产生的数据。';
+ },
+ async request(path){const r=await fetch(root.dataset.api+'/traces'+path);if(!r.ok)throw Error('读取失败，请确认已用教师账号登录');return r.json()},
+ async load(){this.busy=true;this.status='正在读取…';try{const rows=await this.request('?date='+this.date);
+ const groups=new Map();for(const row of rows){if(!groups.has(row.trace_id)||!row.parent_span_id)groups.set(row.trace_id,row)}
+ this.traces=[...groups.values()];this.spans=[];this.selected='';this.status='共 '+groups.size+' 条链路';
+ }catch(e){this.status=e.message}finally{this.busy=false}},
+ async open(id){this.selected=id;this.spans=[];try{const rows=await this.request('/'+id+'?date='+this.date);
+ if(this.selected===id)this.spans=rows;}catch(e){this.status=e.message}},
+ depth(span){let level=0;const seen=new Set();let parent=span.parent_span_id;
+ while(parent&&!seen.has(parent)&&level<12){seen.add(parent);const node=this.spans.find(s=>s.span_id===parent);if(!node)break;level++;parent=node.parent_span_id}return level}
+ }
+}).mount(root);
+</script>
+</html>

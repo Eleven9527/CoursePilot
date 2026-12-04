@@ -1,5 +1,5 @@
 from app.core.tracing import traced
-from app.core.tracing import current_trace_id
+from app.core.tracing import current_trace_id, capture_details
 import json
 import logging
 import re
@@ -61,6 +61,7 @@ def subjects(request: Request) -> dict[str, str]:
 
 @traced("qa.route_and_search")
 def search_question(body: Question, request: Request) -> tuple[list[dict], str]:
+    capture_details(input=body.model_dump())
     role = current_role(request)
     require_subject(role, body.subject)
     rewrite = ""

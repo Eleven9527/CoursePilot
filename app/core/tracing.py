@@ -55,6 +55,26 @@ if os.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"):
     from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
     provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(timeout=5)))
 tracer = provider.get_tracer("coursepilot")
+detail_lock = Lock()
+
+
+def capture_details(**details) -> None:
+    """将调试正文存到本地，外部追踪平台只接收关联标识。"""
+    context = trace.get_current_span().get_span_context()
+    if not context.is_valid:
+        return
+    try:
+        folder = settings.data_dir / "traces" / "details" / format(context.trace_id, "032x")
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / (format(context.span_id, "016x") + ".json")
+        with detail_lock:
+            previous = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+            previous.update(details)
+            temporary = path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(previous, ensure_ascii=False, default=str), encoding="utf-8")
+            temporary.replace(path)
+    except (OSError, ValueError):
+        logging.getLogger(__name__).exception("链路详情写入失败")
 
 
 def current_trace_id() -> str:
@@ -77,8 +97,12 @@ def traced(name):
             with tracer.start_as_current_span(name, record_exception=False,
                                               set_status_on_exception=False) as span:
                 try:
-                    return function(*args, **kwargs)
+                    result = function(*args, **kwargs)
+                    if name in {"qa.route_and_search", "qa.answer"}:
+                        capture_details(output=result)
+                    return result
                 except Exception as error:
+                    capture_details(error={"type": type(error).__name__, "message": str(error)})
                     span.set_attribute("error.type", type(error).__name__)
                     span.set_status(Status(StatusCode.ERROR))
                     raise

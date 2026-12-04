@@ -46,6 +46,7 @@
       <a class="nav-link" href="/qa"><span class="nav-chat" aria-hidden="true"></span>课程问答</a>
       <a class="nav-link" href="/prep" aria-current="page"><span aria-hidden="true">▧</span>讲义生成</a>
       <a class="nav-link" href="/study"><span aria-hidden="true">▦</span>复习规划</a>
+      <a class="nav-link" href="/traces"><span aria-hidden="true">⌁</span>链路追踪</a>
     </nav>
     <form class="sidebar-logout" action="/logout" method="post">
       <button class="nav-link" type="submit">退出登录</button>
@@ -53,6 +54,7 @@
   </aside>
   <main id="prep-app" data-api-prefix="__QA_API_PREFIX__" v-cloak>
     <h1>讲义生成</h1>
+    <p><a href="/traces">查看链路追踪</a></p>
     <section class="settings" aria-label="讲义设置">
       <div class="scope">
         <label>科目<select v-model="subject">

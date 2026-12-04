@@ -85,6 +85,14 @@ def login_page():
     return FileResponse(Path(__file__).parent / "static" / "login.html")
 
 
+@app.get("/traces", include_in_schema=False)
+def traces_page(request: Request):
+    if current_role(request) != "teacher":
+        return RedirectResponse("/login", status_code=303)
+    page = (Path(__file__).parent / "static" / "traces.html").read_text(encoding="utf-8")
+    return HTMLResponse(page.replace("__API_PREFIX__", escape(settings.api_prefix, quote=True)))
+
+
 @app.post("/login", include_in_schema=False)
 def login(request: Request, account: str = Form(...), password: str = Form(...)):
     if not authenticate(account, password):
@@ -116,6 +124,7 @@ def student_workspace_page(request: Request, filename: str):
         return RedirectResponse("/login", status_code=303)
     page = (Path(__file__).parent / "static" / filename).read_text(encoding="utf-8")
     if current_role(request) == "student":
+        page = page.replace('<a class="nav-link" href="/traces"><span aria-hidden="true">⌁</span>链路追踪</a>', "")
         page = page.replace('<a class="nav-link" href="/admin"><span aria-hidden="true">▤</span>文档管理</a>', "")
         page = page.replace('<a class="nav-link" href="/prep"><span aria-hidden="true">▧</span>讲义生成</a>', "")
     page = page.replace("__QA_API_PREFIX__", escape(settings.api_prefix, quote=True))

@@ -1,4 +1,5 @@
-from app.core.tracing import traced
+from app.core.tracing import traced, capture_details
+from hashlib import sha256
 from opentelemetry import trace
 import json
 from urllib.request import Request, urlopen
@@ -10,6 +11,8 @@ from app.core.config import settings
 def chat_json(instructions: str, content: dict) -> dict:
     span = trace.get_current_span()
     span.set_attribute("gen_ai.request.model", settings.chat_model)
+    span.set_attribute("prompt.version", sha256(instructions.encode()).hexdigest()[:16])
+    capture_details(instructions=instructions, input=content)
     if not settings.chat_base_url or not settings.chat_model or settings.chat_model == "your_chat_model_here":
         raise RuntimeError("请先配置 CHAT_BASE_URL 和 CHAT_MODEL")
     headers = {"Content-Type": "application/json"}
@@ -31,6 +34,7 @@ def chat_json(instructions: str, content: dict) -> dict:
         with urlopen(request, timeout=45) as response:
             payload = json.load(response)
             message = payload["choices"][0]["message"]["content"]
+            capture_details(output_raw=message)
             for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
                 value = payload.get("usage", {}).get(key)
                 if isinstance(value, int):
